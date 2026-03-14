@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Iterable, List
+from typing import Dict, Iterable, List
 
 from sales_copilot.ingestion.parser import Utterance
 
@@ -12,11 +12,9 @@ def _simple_tokenise(text: str) -> List[str]:
 
 @dataclass
 class Chunk:
-    call_id: str
-    speaker: str
-    start_timestamp: str
+    id_: str
     text: str
-    token_count: int
+    metadata: Dict[str, str | int]
 
 
 def chunk_utterances(
@@ -72,11 +70,14 @@ def chunk_utterances(
         token_count = sum(len(_simple_tokenise(u.text)) for u in buffer)
         chunks.append(
             Chunk(
-                call_id=call_id,
-                speaker=chunk_speaker,
-                start_timestamp=start_ts or "00:00",
+                id_=f"{call_id}:{start_ts or '00:00'}:{len(chunks)}",
                 text=chunk_text,
-                token_count=token_count,
+                metadata={
+                    "call_id": call_id,
+                    "speaker": chunk_speaker,
+                    "start_timestamp": start_ts or "00:00",
+                    "token_count": token_count,
+                },
             )
         )
         buffer = []

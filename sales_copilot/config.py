@@ -19,6 +19,7 @@ class Settings:
 
     db_path: Path = PROJECT_ROOT / "copilot.db"
     faiss_index_path: Path = PROJECT_ROOT / "faiss.index"
+    llamaindex_persist_dir: Path = PROJECT_ROOT / "llamaindex_storage"
     embedding_dim: int = 384 
 
     embedding_provider: str = os.getenv("EMBEDDING_PROVIDER", "local")

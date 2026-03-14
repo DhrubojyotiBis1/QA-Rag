@@ -8,6 +8,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import List
 from uuid import uuid4
+from llama_index.embeddings.huggingface import HuggingFaceEmbedding
+from llama_index.core import StorageContext, VectorStoreIndex
+from llama_index.core.schema import TextNode
+import faiss 
+from sales_copilot.config import Settings
 
 from sales_copilot.ingestion.chunker import chunk_utterances
 from sales_copilot.ingestion.metadata_enricher import (
@@ -21,6 +26,8 @@ from sales_copilot.storage.db import Database
 from sales_copilot.storage.models import Call, Segment
 from sales_copilot.storage.vector_store import VectorStore
 
+model = HuggingFaceEmbedding(model_name="sentence-transformers/all-MiniLM-L6-v2",
+                             normalize=True)
 
 class IntentInterface(ABC):
     """Interface for intent handlers. Each intent extracts args and handles the command."""
@@ -68,10 +75,19 @@ class ListIntent(IntentInterface):
 class IngestIntent(IntentInterface):
     """Handles 'ingest <file_path>' intent."""
 
-    def __init__(self, db: Database, embedder: object, vector_store: VectorStore) -> None:
+    def __init__(
+        self,
+        db: Database,
+        embedder: object,
+        vector_store: VectorStore,
+        storage_context: StorageContext,
+        persist_dir: Path,
+    ) -> None:
         self._db = db
         self._embedder = embedder
         self._vector_store = vector_store
+        self._storage_context = storage_context
+        self._persist_dir = persist_dir
 
     def extract(self, raw: str) -> str:
         match = re.search(
@@ -107,11 +123,11 @@ class IngestIntent(IntentInterface):
         segments: List[Segment] = [
             Segment(
                 id=None,
-                call_id=chunk.call_id,
-                speaker=chunk.speaker,
-                timestamp=chunk.start_timestamp,
+                call_id=str(chunk.metadata.get("call_id", call_id)),
+                speaker=str(chunk.metadata.get("speaker", "Unknown")),
+                timestamp=str(chunk.metadata.get("start_timestamp", "00:00")),
                 text=chunk.text,
-                token_count=chunk.token_count,
+                token_count=int(chunk.metadata.get("token_count", 0)),
                 embedding_id=None,
             )
             for chunk in chunks
@@ -129,8 +145,25 @@ class IngestIntent(IntentInterface):
             )
             for seg in segments
         ]
-        embeddings = self._embedder.embed(embedding_inputs)
-        embedding_ids = self._vector_store.add(embeddings)
+        #embeddings = self._embedder.embed(embedding_inputs)
+        #embedding_ids = self._vector_store.add(embeddings)
+        start = self._vector_store.index.ntotal
+        embedding_ids = [i for i in range(start, start+len(segments))]
+
+        nodes = [
+            TextNode(
+                d_=chunk.id_,
+                text=chunk.text,
+                etadata=dict(chunk.metadata),
+                ) for chunk in chunks ]
+        
+        index = VectorStoreIndex(
+            nodes,
+            storage_context=self._storage_context,
+            embed_model=model,
+        )
+        faiss.write_index(self._vector_store.index, str(self._vector_store._path))
+        index.storage_context.persist(persist_dir=str(self._persist_dir))
 
         segment_ids = self._db.get_segment_ids_by_call_id(call_id)
         self._db.update_segment_embedding_ids(segment_ids, embedding_ids)
@@ -154,6 +187,15 @@ class IngestIntent(IntentInterface):
     def _derive_call_id(file_name: str) -> str:
         stem = Path(file_name).stem
         return stem.replace(" ", "_").lower() or str(uuid4())
+
+    def _embed_texts(self, texts: List[str]) -> List[List[float]]:
+        if not texts:
+            return []
+        if hasattr(self._embedder, "embed"):
+            return self._embedder.embed(texts)  # type: ignore[no-any-return]
+        if hasattr(self._embedder, "get_text_embedding_batch"):
+            return self._embedder.get_text_embedding_batch(texts)  # type: ignore[no-any-return]
+        raise TypeError("Embedder must implement embed() or get_text_embedding_batch().")
 
 
 class SummariseIntent(IntentInterface):

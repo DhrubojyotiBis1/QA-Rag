@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from sales_copilot.config import Settings
+
 from sales_copilot.ingestion.embedder import get_default_embedder
 from sales_copilot.routers.intent_classifier import (
     EmbeddingIntentClassifier,
@@ -18,7 +19,7 @@ from sales_copilot.routers.intents import (
 from sales_copilot.services.qa_service import QAService
 from sales_copilot.services.summary_service import SummaryService
 from sales_copilot.storage.db import Database
-from sales_copilot.storage.vector_store import VectorStore
+from sales_copilot.storage.llamaindex_context import create_llamaindex_context
 
 
 class IntentRouter:
@@ -27,7 +28,9 @@ class IntentRouter:
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
         self._db = Database(settings.db_path)
-        self._vector_store = VectorStore(settings.faiss_index_path, settings.embedding_dim)
+        self._llama_storage_context, self._vector_store = create_llamaindex_context(
+            self._settings
+        )
         self._embedder = get_default_embedder(settings)
         self._intent_classifier = EmbeddingIntentClassifier(self._embedder)
         self._qa_service = QAService(settings)
@@ -48,7 +51,13 @@ class IntentRouter:
         if intent_name == IntentEnum.LIST_CALLS:
             return ListIntent(self._db)
         if intent_name == IntentEnum.INGEST:
-            return IngestIntent(self._db, self._embedder, self._vector_store)
+            return IngestIntent(
+                self._db,
+                self._embedder,
+                self._vector_store,
+                self._llama_storage_context,
+                self._settings.llamaindex_persist_dir,
+            )
         if intent_name == IntentEnum.SUMMARISE:
             return SummariseIntent(self._summary_service)
         return AskIntent(self._qa_service)
